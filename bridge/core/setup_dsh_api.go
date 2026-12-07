@@ -1,21 +1,28 @@
 package core
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+
+	"gopkg.in/yaml.v3"
 )
 
-// DSHAPIRequest is the body of POST /setup/dsh/api: the channel page's 「接 API」 form for a DSH CLI that has no
-// login. Same shape as cc-switch's provider (base_url + api key) and Codex's model_providers entry:
-// Mode "official" = DeepSeek's own API (key only), "relay" = a relay (its Anthropic endpoint + key).
+// DSHAPIRequest selects an installed provider/model, or configures an official or relay endpoint.
 type DSHAPIRequest struct {
-	Mode    string `json:"mode"`
-	APIKey  string `json:"api_key"`
-	BaseURL string `json:"base_url,omitempty"`
+	Mode     string `json:"mode"`
+	APIKey   string `json:"api_key"`
+	BaseURL  string `json:"base_url,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
 }
+
+var dshCLISaveMu sync.Mutex
 
 // DSHAPIResult says what was written, never the key.
 type DSHAPIResult struct {
@@ -24,22 +31,29 @@ type DSHAPIResult struct {
 	Login   string `json:"login"`
 }
 
-// ConfigureDSHAPI points the user's own DSH home at an API. A DSH CLI member of a channel runs the user's dsh with
-// the user's DSH_HOME (bridge/agent/dsh/dsh.go), and dshLogin reads that home, so the key goes where ConfigureDSH
-// puts it ($DSH_HOME/.credentials.yaml refs.DEEPSEEK_API_KEY, llm-deepseek's default apiKeyEnv) and a relay's
-// address goes to llm-deepseek's baseURL in the acp profile's overlay (the layer dshHomeLayers ranks highest, the
-// profile the member starts with). llm-deepseek's own model catalog stays: no model name is asked for.
+// ConfigureDSHAPI changes the shared ACP profile. A configured provider keeps its credentials.
 func ConfigureDSHAPI(req DSHAPIRequest) (DSHAPIResult, error) {
+	dshCLISaveMu.Lock()
+	defer dshCLISaveMu.Unlock()
 	res := DSHAPIResult{Mode: req.Mode}
 	key := strings.TrimSpace(req.APIKey)
-	if key == "" {
+	if req.Mode != "existing" && key == "" {
 		return res, fmt.Errorf("API Key 不能为空")
 	}
 	if strings.ContainsAny(key, "\r\n") {
 		return res, fmt.Errorf("API Key 不能有换行")
 	}
-	var base any // nil: back to DeepSeek's own endpoint
+	home := DSHHome("")
+	route := dshCLIRoute{Provider: "deepseek-official", Model: strings.TrimSpace(req.Model)}
+	// Scope newly entered keys to their endpoint. Older role overlays may still use the old reference.
+	keyEnv := "BOTHOUSE_DSH_OFFICIAL_API_KEY"
+	var base any
 	switch req.Mode {
+	case "existing":
+		route = dshCLIRoute{req.Provider, req.Model}
+		if !slices.Contains(dshModelSources(home).Routes, route) {
+			return res, fmt.Errorf("所选供应商或模型不在本机 DSH ACP 配置中")
+		}
 	case "official":
 	case "relay":
 		b := strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
@@ -48,26 +62,49 @@ func ConfigureDSHAPI(req DSHAPIRequest) (DSHAPIResult, error) {
 			return res, fmt.Errorf("中转站地址要写成 https://… 的 Anthropic 接口根地址（不带账号密码和问号）")
 		}
 		base, res.BaseURL = b, b
+		hash := sha256.Sum256([]byte(b))
+		keyEnv = fmt.Sprintf("BOTHOUSE_DSH_RELAY_%X_API_KEY", hash[:8])
 	default:
-		return res, fmt.Errorf("mode must be official or relay")
+		return res, fmt.Errorf("mode must be existing, official or relay")
 	}
-	home := DSHHome("")
-	if err := os.MkdirAll(home, 0o700); err != nil {
+	if route.Model == "" {
+		v, _ := wizardVendor("deepseek")
+		route.Model = v.Model
+	}
+	for _, id := range []string{"agent-default-model", "acp", "llm-deepseek"} {
+		if id == "llm-deepseek" && req.Mode == "existing" {
+			continue
+		}
+		if dshPatchEntryConfig(filepath.Join(home, "cordis.patch.yml"), id) != nil {
+			return res, fmt.Errorf("DSH_HOME/cordis.patch.yml 中的 %s 会覆盖 ACP 设置，请先在该文件中调整", id)
+		}
+	}
+	patch := filepath.Join(home, "profiles", "acp", "cordis.patch.yml")
+	if err := os.MkdirAll(home, 0700); err != nil {
 		return res, err
 	}
-	if err := writeDSHCredential(filepath.Join(home, ".credentials.yaml"), dshDefaultKeyEnv, key); err != nil {
-		return res, fmt.Errorf("save key: %w", err)
-	}
-	// a later layer's config replaces the entry's whole config (dshAttachmentPatch), so the key variable is named here
-	// too: an older layer's apiKeyEnv (say RELAY_API_KEY) would otherwise not find the key just saved.
-	patch := filepath.Join(home, "profiles", "acp", "cordis.patch.yml")
-	for _, kv := range []struct {
-		k string
-		v any
-	}{{"apiKeyEnv", dshDefaultKeyEnv}, {"baseURL", base}} {
-		if err := setDSHPatchConfig(patch, "llm-deepseek", kv.k, kv.v); err != nil {
-			return res, fmt.Errorf("profile patch: %w", err)
+	err := editDSHPatch(patch, 0600, func(seq *yaml.Node) error {
+		for _, id := range []string{"agent-default-model", "acp"} {
+			if err := setDSHConfigValue(seq, id, "provider", route.Provider); err != nil {
+				return err
+			}
+			if err := setDSHConfigValue(seq, id, "model", route.Model); err != nil {
+				return err
+			}
 		}
+		if req.Mode == "existing" {
+			return nil
+		}
+		if err := setDSHConfigValue(seq, "llm-deepseek", "apiKeyEnv", keyEnv); err != nil {
+			return err
+		}
+		if err := setDSHConfigValue(seq, "llm-deepseek", "baseURL", base); err != nil {
+			return err
+		}
+		return writeDSHCredential(filepath.Join(home, ".credentials.yaml"), keyEnv, key)
+	})
+	if err != nil {
+		return res, fmt.Errorf("save DSH model source: %w", err)
 	}
 	userHome, _ := os.UserHomeDir()
 	res.Login = dshLogin(userHome)

@@ -126,14 +126,7 @@ export function useGuide({ actions, data = NO_GUIDE, guest, local, standalone, r
       )
     },
     toggleApi(cli) { patchUi(cli, { apiOpen: ui[cli]?.apiOpen !== true }) },
-    async saveApi(cli, mode, apiKey, baseUrl) {
-      if (actions === undefined) return undefined
-      try {
-        await actions.saveDshApi({ mode, apiKey, baseUrl: mode === 'relay' ? baseUrl : undefined })
-        patchUi(cli, { apiOpen: false })
-        return undefined
-      } catch (error) { return messageOf(error) }
-    },
+    dshSettings: actions,
     openMember(member) { setInstallOpen(false); openMember(member) },
   }
 

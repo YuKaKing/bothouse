@@ -26,6 +26,8 @@ const dshDefaultKeyEnv = "DEEPSEEK_API_KEY"
 // dshModelEntryIDs are the entries that set DSH's model: the endpoint and key, the default model, the acp model.
 var dshModelEntryIDs = []string{"llm-deepseek", "agent-default-model", "acp"}
 
+const dshInheritedModelHeader = "# written by the bothouse setup wizard: the model setup from your DSH home ("
+
 // dshProviderBase is the Anthropic endpoint DSH uses for p: the vendor's own, or a custom relay's base_url.
 func dshProviderBase(p WizardProvider) (string, error) {
 	if p.Vendor == "custom" {
@@ -51,14 +53,31 @@ func dshHomeLayers(dshHome string) []string {
 }
 
 // dshOwnModelPatch is the user's own model entries from dshHome (dshModelEntryIDs, each the config of the last
-// layer that sets it), as overlay text; "" when llm-deepseek is not set there. keyEnv is its apiKeyEnv.
+// layer that sets it), as overlay text. An installed pi-ai provider stays in the ACP profile;
+// only its selection is needed in the overlay. keyEnv is the selected provider's credential reference.
 func dshOwnModelPatch(dshHome string) (patch, keyEnv string, err error) {
 	var entries []*yaml.Node
+	selection := dshCLISelection(dshHome)
+	custom := selection.Provider != "" && selection.Provider != "deepseek-official" && selection.Provider != "deepseek-account"
+	if custom {
+		providers := dshCLIProviders(dshHome)
+		if providers == nil || mapGet(providers, selection.Provider) == nil {
+			return "", "", fmt.Errorf("DSH ACP profile has no provider %q; configure it in the ACP profile", selection.Provider)
+		}
+		keyEnv = dshConfigString(mapGet(providers, selection.Provider), "apiKeyEnv")
+	}
 	for _, id := range dshModelEntryIDs {
-		var cfg *yaml.Node
-		for _, l := range dshHomeLayers(dshHome) {
-			if c := dshPatchEntryConfig(l, id); c != nil {
-				cfg = c
+		if custom && id == "llm-deepseek" {
+			continue
+		}
+		cfg := dshConfigIn(dshHomeLayers(dshHome), id)
+		if custom && id == "acp" {
+			if cfg == nil {
+				cfg = &yaml.Node{Kind: yaml.MappingNode}
+			}
+			mapSet(cfg, "provider", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: selection.Provider})
+			if selection.Model != "" {
+				mapSet(cfg, "model", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: selection.Model})
 			}
 		}
 		if cfg == nil {
@@ -79,7 +98,7 @@ func dshOwnModelPatch(dshHome string) (patch, keyEnv string, err error) {
 		entries = append(entries, e)
 	}
 	var buf strings.Builder
-	buf.WriteString("# written by the bothouse setup wizard: the model setup from your DSH home (" + DSHHome(dshHome) + ").\n")
+	buf.WriteString(dshInheritedModelHeader + DSHHome(dshHome) + ").\n")
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(&yaml.Node{Kind: yaml.SequenceNode, Content: entries}); err != nil {
@@ -157,11 +176,15 @@ func dshModelSetup(lang, project, dshHome string, p *WizardProvider) (map[string
 		}
 		return map[string]string{DSHKeyEnv: strings.TrimSpace(p.APIKey)}, nil
 	}
-	_, keyEnv, err := dshOwnModelPatch(dshHome)
+	patch, keyEnv, err := dshOwnModelPatch(dshHome)
 	if err != nil {
 		return nil, err
 	}
 	if keyEnv == "" {
+		if patch != "" {
+			// A pi-ai provider without apiKeyEnv uses its own ambient credentials.
+			return nil, nil
+		}
 		keyEnv = dshDefaultKeyEnv
 	}
 	refs, account := dshCredentials(dshHome)
@@ -171,7 +194,7 @@ func dshModelSetup(lang, project, dshHome string, p *WizardProvider) (map[string
 	if v := os.Getenv(keyEnv); v != "" {
 		return map[string]string{keyEnv: v}, nil
 	}
-	if account {
+	if account && (patch == "" || dshCLISelection(dshHome).Provider == "deepseek-account") {
 		return nil, nil
 	}
 	return nil, &wizardCodedError{code: "dsh_no_key", msg: dshNoKeyText(lang, project, keyEnv)}

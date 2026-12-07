@@ -910,9 +910,9 @@ describe('channels page', () => {
     expect(screen.queryByLabelText(zh.memberPersona)).toBeNull()
     expect(screen.queryByLabelText(zh.memberModel)).toBeNull()
     const group = within(screen.getByRole('radiogroup', { name: zh.memberRole }))
-    expect(group.getAllByRole('radio').map(r => (r as HTMLInputElement).disabled)).toEqual([false, true, false, true])
+    expect(group.getAllByRole('radio').map(r => (r as HTMLInputElement).disabled)).toEqual([false, true, false, true, true])
     // Antigravity is offered; Gemini CLI is not shown (Google stopped serving personal accounts; the adapter stays).
-    expect(group.getAllByRole('radio').map(r => r.parentElement?.textContent)).toEqual(['DSH', `Claude Code (${zh.memberCliMissing})`, 'Codex', `Antigravity (${zh.memberCliMissing})`])
+    expect(group.getAllByRole('radio').map(r => r.parentElement?.textContent)).toEqual(['DSH', `Claude Code (${zh.memberCliMissing})`, 'Codex', `Antigravity (${zh.memberCliMissing})`, `DSH CLI (${zh.memberCliMissing})`])
     expect((group.getByRole('radio', { name: 'DSH' }) as HTMLInputElement).checked).toBe(true)
     fireEvent.click(group.getByRole('radio', { name: 'Codex' }))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: zh.memberAddConfirm })) })
@@ -1344,7 +1344,7 @@ describe('multi-line messages and the narrow composer', () => {
     const input = rule('.input')
     expect(input).toContain('flex: 1')
     expect(input).toContain('min-width: 0')
-    expect(cssText()).toMatch(/@media \(max-width: 600px\) \{\n {2}\.composer \{ padding: 0 8px 8px; \}/)
+    expect(cssText()).toMatch(/@media \(max-width: 600px\) \{\r?\n {2}\.composer \{ padding: 0 8px 8px; \}/)
   })
 
   // 用户 2026-11-06 09:15「dsh肥鱼这个头像被压扁了 修一下」：左栏主角色卡是 flex 行，

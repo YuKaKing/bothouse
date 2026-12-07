@@ -484,9 +484,9 @@ func runMain() {
 			continue
 		}
 		if changed, err := core.EnsureDSHRoleAttachmentPatch(proj.Agent.Options); err != nil {
-			slog.Warn("dsh overlay: image size limit not written", "project", proj.Name, "error", err)
+			slog.Warn("dsh overlay: could not refresh role settings", "project", proj.Name, "error", err)
 		} else if changed {
-			slog.Info("dsh overlay: image size limit written", "project", proj.Name)
+			slog.Info("dsh overlay: refreshed role settings", "project", proj.Name)
 		}
 	}
 

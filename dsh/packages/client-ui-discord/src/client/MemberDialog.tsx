@@ -19,6 +19,8 @@ import { loadAvatar, uploadAvatar } from './avatar-upload.ts'
 import { useCollabUrl } from './collab-url.ts'
 import { AvatarCropDialog } from './AvatarCropDialog.tsx'
 import { MemberQuota } from './panels/MemberQuota.tsx'
+import { DshApiForm } from './guide/CliRow.tsx'
+import type { DshSettings } from './guide/cli-source.ts'
 import type { QuotaWindow } from './channel-source.ts'
 import css from './ChannelsPage.module.css'
 
@@ -29,6 +31,7 @@ export interface MemberDialogProps {
   readonly listPersonas?: () => Promise<readonly MemberPersona[]>
   readonly listModels: () => Promise<readonly ModelRoute[]>
   readonly listClis: () => Promise<readonly LocalCli[]>
+  readonly dshSettings?: DshSettings | undefined
   readonly onSubmit: (input: MemberInput) => Promise<void>
   readonly onClose: () => void
   /** #2404: the edited member's 额度 (old page profile quota part); absent on a friend's page. */
@@ -46,6 +49,7 @@ const CLI_CHOICES: readonly { readonly cli: string; readonly label: string }[] =
   { cli: 'claude', label: 'Claude Code' },
   { cli: 'codex', label: 'Codex' },
   { cli: 'antigravity', label: 'Antigravity' },
+  { cli: 'dsh', label: 'DSH CLI' },
 ]
 
 /** Roles offered when adding a member (#1798): DSH first, then the local CLIs. */
@@ -71,7 +75,8 @@ const DEFAULT_PRESET: PermissionPreset = 'workspace-write'
  * @param props - target member, actions, and copy.
  * @returns a modal form.
  */
-export function MemberDialog({ member, members = NO_MEMBERS, listModels, listClis, listPersonas, onSubmit, onClose, memberQuota, t }: MemberDialogProps) {
+export function MemberDialog({ member, members = NO_MEMBERS, listModels, listClis, listPersonas, onSubmit, onClose, memberQuota, dshSettings, t }: MemberDialogProps) {
+  const [editingSource, setEditingSource] = useState(false)
   const collabUrl = useCollabUrl()
   const [name, setName] = useState(member?.name ?? 'DSH')
   const [nameCustomized, setNameCustomized] = useState<boolean | undefined>(member === undefined ? false : member.nameCustomized)
@@ -178,6 +183,15 @@ export function MemberDialog({ member, members = NO_MEMBERS, listModels, listCli
   const current = nativeModel ? nativeModel.provider + SEP + nativeModel.model : undefined
   const listed = routes?.some(r => r.models.some(m => r.provider + SEP + m.id === current)) ?? false
 
+  if (editingSource && dshSettings) return (
+    <div className={css.dialogBackdrop}>
+      <section className={css.dialog} role="dialog" aria-modal="true" aria-label={t('dshSource')}>
+        <h2 className={css.dialogTitle}>{t('dshSource')}</h2>
+        <DshApiForm settings={dshSettings} onClose={() => setEditingSource(false)} t={t} />
+      </section>
+    </div>
+  )
+
   return (
     <div className={css.dialogBackdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
       <form
@@ -197,8 +211,8 @@ export function MemberDialog({ member, members = NO_MEMBERS, listModels, listCli
                 const found = id === '' ? undefined : clis?.find(l => l.cli === id)
                 const missing = id !== '' && found === undefined
                 return (
-                  <label key={id || 'dsh'} className={css.choice} title={found?.path}>
-                    <input type="radio" name="member-role" value={id || 'dsh'} checked={id === '' ? type === 'dsh' : type === 'cli' && cli === id} disabled={missing}
+                  <label key={id || 'native-dsh'} className={css.choice} title={found?.path}>
+                    <input type="radio" name="member-role" value={id || 'native-dsh'} checked={id === '' ? type === 'dsh' : type === 'cli' && cli === id} disabled={missing}
                       onChange={() => { setType(id === '' ? 'dsh' : 'cli'); setCli(id); setError(undefined) }} />
                     {missing && clis !== undefined ? `${label} (${t('memberCliMissing')})` : label}
                   </label>
@@ -273,6 +287,7 @@ export function MemberDialog({ member, members = NO_MEMBERS, listModels, listCli
             </span>
           </div>
         )}
+        {dshSettings && (type === 'dsh' || cli === 'dsh') && <button type="button" className={css.secondaryButton} onClick={() => setEditingSource(true)}>{t('dshSource')}</button>}
         {type === 'cli' && cli === 'claude' && <label className={css.field}>
           <span>{t('memberModel')}</span>
           <input className={css.fieldInput} aria-label={t('memberModel')} value={claudeModel} placeholder={t('memberClaudeModelDefault')} onChange={event => { setClaudeModel(event.target.value); setClaudeModelChanged(true) }} />

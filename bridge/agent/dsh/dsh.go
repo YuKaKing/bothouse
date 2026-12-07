@@ -40,6 +40,11 @@ func (a *Agent) Name() string { return "dsh" }
 // New builds a DSH agent from project options.
 func New(opts map[string]any) (core.Agent, error) {
 	opts = applyDSHDefaults(opts)
+	if model, _ := opts["model"].(string); model == "" {
+		if selected := core.DSHRoleACPModel(opts); selected != "" {
+			opts["model"] = selected
+		}
+	}
 	opts = withNoAutoCompact(opts)
 	cmd, _ := opts["cmd"].(string)
 	if strings.TrimSpace(cmd) == "" {

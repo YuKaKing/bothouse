@@ -8,6 +8,55 @@ import (
 	"testing"
 )
 
+func TestDSHCLIInheritsAndChangesConfiguredRoute(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("DSH_HOME", home)
+	t.Setenv("FIXTURE_MODEL_KEY", "fixture")
+	acp := filepath.Join(home, "profiles", "acp", "cordis.patch.yml")
+	web := filepath.Join(home, "profiles", "web", "cordis.patch.yml")
+	for _, path := range []string{acp, web} {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(acp, []byte("- id: llm-pi-ai\n  config:\n    providers:\n      lab:\n        apiKeyEnv: FIXTURE_MODEL_KEY\n        headers: {X-Example: private-header}\n        models: [{id: first}, {id: second}]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(web, []byte("- id: agent-default-model\n  config: {provider: lab, model: first}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	patch, ref, err := dshOwnModelPatch(home)
+	if err != nil || ref != "FIXTURE_MODEL_KEY" || !strings.Contains(patch, "first") || strings.Contains(patch, "private-header") {
+		t.Fatalf("inherited patch %q ref %q err %v", patch, ref, err)
+	}
+	rolePatch := filepath.Join(t.TempDir(), "member.patch.yml")
+	if err := os.WriteFile(rolePatch, []byte("- id: attachment-local\n  config:\n    maxImageDimension: 65535\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	opts := map[string]any{"args": []string{"--profile", "acp", "--patch", rolePatch}}
+	if changed, err := EnsureDSHRoleAttachmentPatch(opts); err != nil || !changed || DSHRoleACPModel(opts) != `["lab","first"]` {
+		t.Fatalf("existing member: changed=%v err=%v model=%q", changed, err, DSHRoleACPModel(opts))
+	}
+	if _, err := ConfigureDSHAPI(DSHAPIRequest{Mode: "existing", Provider: "lab", Model: "second"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ConfigureDSHAPI(DSHAPIRequest{Mode: "existing", Provider: "lab", Model: "absent"}); err == nil {
+		t.Fatal("accepted unknown route")
+	}
+	for _, id := range []string{"agent-default-model", "acp"} {
+		cfg := dshPatchEntryConfig(acp, id)
+		if cfg == nil || mapGet(cfg, "model").Value != "second" {
+			t.Fatalf("%s did not change", id)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, ".credentials.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("existing route wrote credentials: %v", err)
+	}
+	if _, err := EnsureDSHRoleAttachmentPatch(opts); err != nil || DSHRoleACPModel(opts) != `["lab","second"]` {
+		t.Fatalf("resumed member model %q err %v", DSHRoleACPModel(opts), err)
+	}
+}
+
 // dshStoredKey gives the test a DSH_HOME whose credentials file holds DEEPSEEK_API_KEY (as DSH's Models page
 // writes it), so a DSH role with no third-party API has a key.
 func dshStoredKey(t *testing.T) string {

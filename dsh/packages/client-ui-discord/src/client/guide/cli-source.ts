@@ -54,11 +54,15 @@ export interface GuideData {
 export const NO_GUIDE: GuideData = { supported: undefined, check: null, checking: false, checkedAt: 0, installs: {}, loggingIn: {} }
 
 /** The DSH CLI's 接 API form (official DeepSeek key, or a relay's base URL + key). */
-export interface DshApiInput {
+export interface DshRoute { readonly provider: string; readonly model: string }
+export interface DshSources { readonly routes: readonly DshRoute[]; readonly selected: DshRoute; readonly relay?: boolean }
+export type DshApiInput = ({ readonly mode: 'existing' } & DshRoute) | {
   readonly mode: 'official' | 'relay'
   readonly apiKey: string
   readonly baseUrl?: string
 }
+
+export type DshSettings = Pick<GuideActions, 'listDshSources' | 'saveDshApi'>
 
 /** What the guide can do; every call goes to this machine's collab service. */
 export interface GuideActions {
@@ -74,6 +78,7 @@ export interface GuideActions {
   connectCli(cli: string): Promise<void>
   /** 接 API for the DSH CLI; the key is not kept. */
   saveDshApi(input: DshApiInput): Promise<void>
+  listDshSources(): Promise<DshSources>
 }
 
 /** What the guide needs from the channel source. */
@@ -155,8 +160,10 @@ export function createCliGuide(host: GuideHost): GuideActions & { onClisEvent(cl
       await host.request('collab/api/clis/connect', post({ cli }))
       await checkClis()
     },
-    async saveDshApi({ mode, apiKey, baseUrl }) {
-      await host.request('collab/api/clis/dsh-api', post({ mode, api_key: apiKey, ...(mode === 'relay' ? { base_url: baseUrl ?? '' } : {}) }))
+    listDshSources: () => host.request<DshSources>('collab/api/clis/dsh-api'),
+    async saveDshApi(input) {
+      const body = input.mode === 'existing' ? input : { mode: input.mode, api_key: input.apiKey, ...(input.mode === 'relay' ? { base_url: input.baseUrl ?? '' } : {}) }
+      await host.request('collab/api/clis/dsh-api', post(body))
       await checkClis()
     },
     onClisEvent(cli) {

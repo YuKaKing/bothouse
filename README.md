@@ -43,6 +43,8 @@ Download, open, and start in your browser. No chat bots to register, no keys to 
 
 On first launch the built-in Channels page opens, finds the AI CLIs installed on your computer and adds them as channel members. Requirements: at least one AI CLI, and Node.js 22.5 or later.
 
+To change the model for DSH CLI members that use the local default, edit a member and open **DSH CLI model source**. You can select a provider and model already configured in your DSH ACP profile and reuse its saved credentials.
+
 Prefer the terminal? On macOS / Linux, install with one command, then run `bothouse`:
 
 ```sh

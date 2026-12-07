@@ -46,6 +46,10 @@ func dshLogin(h string) string {
 		dir = filepath.Join(h, ".dsh")
 	}
 	// a credentials file alone is no login: the web UI's own browser session is stored there too
+	if s := dshCLISelection(dir); s.Provider != "" && s.Provider != "deepseek-official" && s.Provider != "deepseek-account" {
+		_, err := dshModelSetup("", "", dir, nil)
+		return loginIf(err == nil)
+	}
 	refs, account := dshCredentials(dir)
 	return loginIf(os.Getenv(dshDefaultKeyEnv) != "" || refs[dshDefaultKeyEnv] != "" || account || dshDotenvHas(dir, dshDefaultKeyEnv) || dshHasOwnModel(dir))
 }
@@ -182,9 +186,59 @@ func EnsureDSHAttachmentPatch(patch, dshHome string) (bool, error) {
 	return true, AtomicWriteFile(patch, []byte(head+entry+tail), 0o644)
 }
 
-// EnsureDSHRoleAttachmentPatch runs EnsureDSHAttachmentPatch for a DSH role from its agent options: the overlay
-// is the args' --patch (roles without one are left alone), dsh_home is the role's DSH_HOME.
+// EnsureDSHRoleAttachmentPatch refreshes the attachment settings and inherited model of a wizard role.
 func EnsureDSHRoleAttachmentPatch(opts map[string]any) (bool, error) {
+	patch := dshRolePatchPath(opts)
+	if patch == "" {
+		return false, nil
+	}
+	home := DSHHomeFromOptions(opts)
+	changed, err := EnsureDSHAttachmentPatch(patch, home)
+	if err != nil {
+		return changed, err
+	}
+	b, err := os.ReadFile(patch)
+	if os.IsNotExist(err) {
+		return changed, nil
+	}
+	if err != nil {
+		return changed, err
+	}
+	// Rewrite only the wizard's inherited model prefix. A role-specific provider or hand-written patch wins.
+	body := string(b)
+	at := strings.Index(body, "- id: attachment-local\n")
+	if at < 0 || (at != 0 && !strings.HasPrefix(body, dshInheritedModelHeader)) {
+		return changed, nil
+	}
+	// Older generated patches with no model start directly with attachment-local.
+	// Leave an independently configured role model later in the file in charge.
+	if at == 0 && (dshPatchEntryConfig(patch, "acp") != nil || dshPatchEntryConfig(patch, "agent-default-model") != nil || dshPatchEntryConfig(patch, "llm-deepseek") != nil) {
+		return changed, nil
+	}
+	model, _, err := dshOwnModelPatch(home)
+	if err != nil {
+		return changed, err
+	}
+	next := model + body[at:]
+	if next == body {
+		return changed, nil
+	}
+	return true, AtomicWriteFile(patch, []byte(next), 0600)
+}
+
+// DSHRoleACPModel is used on session/resume as well as session/new so a resumed
+// conversation picks up its role's model after the shared source is changed.
+func DSHRoleACPModel(opts map[string]any) string {
+	cfg := dshPatchEntryConfig(dshRolePatchPath(opts), "acp")
+	p, m := dshConfigString(cfg, "provider"), dshConfigString(cfg, "model")
+	if p == "" || m == "" {
+		return ""
+	}
+	pair, _ := json.Marshal([]string{p, m})
+	return string(pair)
+}
+
+func dshRolePatchPath(opts map[string]any) string {
 	var args []string
 	switch a := opts["args"].(type) {
 	case []string:
@@ -197,10 +251,10 @@ func EnsureDSHRoleAttachmentPatch(opts map[string]any) (bool, error) {
 	}
 	for i := 0; i+1 < len(args); i++ {
 		if args[i] == "--patch" {
-			return EnsureDSHAttachmentPatch(args[i+1], DSHHomeFromOptions(opts))
+			return args[i+1]
 		}
 	}
-	return false, nil
+	return ""
 }
 
 // dshDefaultMaxTokens: the output cap the overlay gives a third-party API when the wizard request carries none.

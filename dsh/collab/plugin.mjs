@@ -436,10 +436,10 @@ export async function apply(ctx, rawConfig) {
   // #2190 审查 4: with the login state of each CLI, so a logged-in one becomes the primary role.
   // #2380: DSH CLI is in the bridge's own detection (localClis), not a PATH lookup; found there it joins like the four.
   // Inside DSH (not standalone) the channel already has its DSH member, so DSH CLI is not added again.
-  const detectWithLogin = async () => {
+  const detectWithLogin = async (includeDsh = config.standalone) => {
     const [found, local] = await Promise.all([detectClis(), bridge.localClis().catch(() => undefined), loadSupported()]);
     const logins = Object.fromEntries((local ?? []).filter(c => c?.agent_type).map(c => [c.agent_type, c.login]));
-    const dsh = config.standalone && SUPPORTED.has('dsh') ? local?.find(c => c?.agent_type === SUPPORTED.get('dsh').agent_type) : undefined;
+    const dsh = includeDsh ? local?.find(c => c?.agent_type === 'dsh') : undefined;
     return [...found.map(c => ({ ...c, login: logins[AGENT_TYPES[c.cli]] })), ...(dsh ? [{ cli: 'dsh', path: dsh.path, login: dsh.login }] : [])];
   };
   const seed = () => roster.seedDefaults(join(config.dataDir, 'default-members.json'), detectWithLogin, ctx.logger, leadState, { dsh: !config.standalone });
@@ -861,13 +861,17 @@ export async function apply(ctx, rawConfig) {
     // #2384: the page's 接 API for a DSH CLI shown 需登录: it has no sign-in to run, most people use DeepSeek's own API or
     // a relay (cc-switch's provider = base_url + key). The bridge writes it into the user's DSH home (the one the member
     // runs on); the key goes straight there and is not logged or sent back.
+    if (path === '/collab/api/clis/dsh-api' && req.method === 'GET') {
+      const answer = await bridge.api('GET', 'setup/dsh/api');
+      return answer?.ok ? json(res, 200, answer.data) : json(res, 503, { error: '无法读取本机 DSH 模型来源' });
+    }
     if (path === '/collab/api/clis/dsh-api' && req.method === 'POST') return withBody(req, res, async body => {
-      const mode = body?.mode === 'relay' ? 'relay' : 'official';
-      const answer = await bridge.api('POST', 'setup/dsh/api', { mode, api_key: String(body?.api_key ?? ''), ...(mode === 'relay' ? { base_url: String(body?.base_url ?? '') } : {}) });
+      const { mode, provider, model, api_key, base_url } = body;
+      const answer = await bridge.api('POST', 'setup/dsh/api', { mode, provider, model, api_key, base_url });
       if (!answer) throw new CollabError('bridge-unreachable', '没连上本机的 Bothouse，请确认它在运行');
       if (!answer.ok) throw new CollabError('bad-request', answer.error ?? `保存失败（${answer.status}）`);
       for (const m of store.members()) if (m.cli === 'dsh') hub.setLogin(m.id, undefined);
-      bridge.sync();
+      bridge.sync(undefined, true);
       // #2384: messages that waited for 接 API go to it now.
       for (const m of store.members()) if (m.cli === 'dsh') {
         const held = loginWaiting.get(m.id);
@@ -888,7 +892,7 @@ export async function apply(ctx, rawConfig) {
       if (!isCli(cli)) return json(res, 400, { error: `cli must be one of ${cliChoices()}` });
       return json(res, 200, await cliInstall.view(cli));
     }
-    if (path === '/collab/api/clis') return clisHandler(req, res);
+    if (path === '/collab/api/clis') return clisHandler(req, res, () => detectWithLogin(true));
     // #2230: the accounts of each CLI the members run on; add one (its login opens in the browser), pick one.
     if (path === '/collab/api/accounts' && req.method === 'GET') return json(res, 200, { clis: r.accounts.view(usedClis()) });
     if (path === '/collab/api/accounts/add' && req.method === 'POST') return withBody(req, res, async body => {

@@ -52,12 +52,12 @@ export async function detectClis(lookup = which) {
 }
 
 /** HTTP handler for GET /collab/api/clis. */
-export async function handler(req, res, lookup = which) {
+export async function handler(req, res, detect = detectClis) {
   if (req.method !== 'GET') {
     res.writeHead(405, { 'content-type': 'application/json; charset=utf-8', allow: 'GET' });
     return res.end(JSON.stringify({ error: 'method not allowed' }));
   }
-  const body = JSON.stringify(await detectClis(lookup));
+  const body = JSON.stringify((await detect()).map(({ cli, path }) => ({ cli, path })));
   res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   res.end(body);
 }

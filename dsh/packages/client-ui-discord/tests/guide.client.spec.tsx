@@ -29,6 +29,7 @@ const ready: GuideData = { ...NO_GUIDE, supported: true, check, checkedAt: 1 }
 const actions = (): GuideActions => ({
   checkClis: vi.fn(async () => {}), installCli: vi.fn(async () => {}), installCommand: vi.fn(async () => 'npm i -g opencode-ai'),
   loginCli: vi.fn(async () => {}), connectCli: vi.fn(async () => {}), saveDshApi: vi.fn(async () => {}),
+  listDshSources: vi.fn(async () => ({ routes: [], selected: { provider: '', model: '' } })),
 })
 const base: ChannelSnapshot = {
   phase: 'ready', error: undefined, rooms: [{ id: 1, name: 'general', kind: 'chat' }], roomId: 1,

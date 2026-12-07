@@ -11,6 +11,24 @@ const models = async () => []
 const member: ChannelMember = { id: 'claude', name: 'Claude', kind: 'dsh', online: true, cli: 'claude', persona: 'Keep this persona', permissionPreset: 'read-only', avatar: 'dragon' }
 afterEach(cleanup)
 
+it('shows a detected DSH CLI as the selected backend of an existing member', async () => {
+  const first = { provider: 'fixture', model: 'first' }
+  const second = { provider: 'fixture', model: 'second' }
+  const settings = { listDshSources: async () => ({ routes: [first, second], selected: first }), saveDshApi: vi.fn(async () => {}) }
+  render(<MemberDialog member={{ ...member, cli: 'dsh' }} dshSettings={settings} listModels={models} listClis={async () => [{ cli: 'dsh', path: '/fixture/dsh' }]} onSubmit={async () => {}} onClose={() => {}} t={t} />)
+  await waitFor(() => {
+    const cli = screen.getByRole('radio', { name: 'DSH CLI' }) as HTMLInputElement
+    expect(cli.checked).toBe(true)
+    expect(cli.disabled).toBe(false)
+  })
+  fireEvent.click(screen.getByRole('button', { name: zh.dshSource }))
+  const select = await screen.findByRole('combobox', { name: zh.memberModel })
+  expect(screen.queryByLabelText(zh.guideDshKey)).toBeNull()
+  fireEvent.change(select, { target: { value: '1' } })
+  fireEvent.click(screen.getByRole('button', { name: zh.guideSave }))
+  await waitFor(() => expect(settings.saveDshApi).toHaveBeenCalledWith({ mode: 'existing', ...second }))
+})
+
 it('edits a Claude model, preserving identity, persona, avatar and permissions', async () => {
   const submit = vi.fn(async (_input: MemberInput) => {})
   render(<MemberDialog member={member} listModels={models} listClis={clis} onSubmit={submit} onClose={() => {}} t={t} />)

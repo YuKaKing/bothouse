@@ -13,7 +13,7 @@ import { ChannelApprovals } from './approvals.mjs';
 import { Attachments, attachmentBlocks, nativeAttachmentBlocks, MAX_IMAGE_BYTES } from './attachments.mjs';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -963,13 +963,14 @@ test('clis: detection lists installed CLIs in order; handler answers GET with [{
   const lookup = async name => paths[name];
   assert.deepEqual(await detectClis(lookup), [{ cli: 'claude', path: '/opt/bin/claude' }, { cli: 'codex', path: '/usr/local/bin/codex' }]);
   const res = { writeHead(status, headers) { this.status = status; this.headers = headers; }, end(body) { this.body = body; } };
-  await handler({ method: 'GET' }, res, lookup);
+  const detected = [...await detectClis(lookup), { cli: 'dsh', path: '/desktop/dsh', login: 'logged_in' }];
+  await handler({ method: 'GET' }, res, async () => detected);
   assert.equal(res.status, 200);
-  assert.deepEqual(JSON.parse(res.body), [{ cli: 'claude', path: '/opt/bin/claude' }, { cli: 'codex', path: '/usr/local/bin/codex' }]);
+  assert.deepEqual(JSON.parse(res.body), detected.map(({ cli, path }) => ({ cli, path })));
   await handler({ method: 'POST' }, res, lookup);
   assert.equal(res.status, 405);
   const real = await detectClis();
-  for (const c of real) assert.ok(c.path.startsWith('/'), `real which gives absolute path for ${c.cli}`);
+  for (const c of real) assert.ok(isAbsolute(c.path), `real which gives absolute path for ${c.cli}`);
 });
 
 test('store: a v4 database gains the avatar column and keeps its members', async () => {

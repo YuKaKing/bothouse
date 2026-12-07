@@ -26,13 +26,14 @@ func TestConfigureDSHAPI(t *testing.T) {
 		t.Fatalf("relay: %+v %v", res, err)
 	}
 	b, _ := os.ReadFile(patch)
-	if !strings.Contains(string(b), "baseURL: https://relay.example.com/anthropic") || !strings.Contains(string(b), "apiKeyEnv: DEEPSEEK_API_KEY") || strings.Contains(string(b), "sk-fake") {
+	relayRef := dshConfigString(dshPatchEntryConfig(patch, "llm-deepseek"), "apiKeyEnv")
+	if !strings.Contains(string(b), "baseURL: https://relay.example.com/anthropic") || !strings.HasPrefix(relayRef, "BOTHOUSE_DSH_RELAY_") || strings.Contains(string(b), "sk-fake") {
 		t.Fatalf("patch: %s", b)
 	}
-	if refs, _ := dshCredentials(dsh); refs["DEEPSEEK_API_KEY"] != "sk-fake-relay" {
+	if refs, _ := dshCredentials(dsh); refs[relayRef] != "sk-fake-relay" {
 		t.Fatalf("key not stored")
 	}
-	if p, env, err := dshOwnModelPatch(""); err != nil || env != "DEEPSEEK_API_KEY" || !strings.Contains(p, "relay.example.com") {
+	if p, env, err := dshOwnModelPatch(""); err != nil || env != relayRef || !strings.Contains(p, "relay.example.com") {
 		t.Fatalf("own model: %q %q %v", p, env, err)
 	}
 
@@ -44,7 +45,7 @@ func TestConfigureDSHAPI(t *testing.T) {
 	if strings.Contains(string(b), "baseURL") {
 		t.Fatalf("baseURL kept: %s", b)
 	}
-	if refs, _ := dshCredentials(dsh); refs["DEEPSEEK_API_KEY"] != "sk-fake-official" {
+	if refs, _ := dshCredentials(dsh); refs["BOTHOUSE_DSH_OFFICIAL_API_KEY"] != "sk-fake-official" || refs[relayRef] != "sk-fake-relay" {
 		t.Fatalf("key not replaced")
 	}
 

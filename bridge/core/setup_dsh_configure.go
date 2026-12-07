@@ -262,6 +262,10 @@ func writeDSHCredential(path, name, value string) error {
 // cordis.patch.yml (a top-level list; install.sh writes the `locale` entry the same way); the entry's
 // other keys stay.
 func setDSHPatchConfig(path, id, key string, value any) error {
+	return editDSHPatch(path, 0644, func(seq *yaml.Node) error { return setDSHConfigValue(seq, id, key, value) })
+}
+
+func setDSHConfigValue(seq *yaml.Node, id, key string, value any) error {
 	var val *yaml.Node // nil = remove the key
 	switch v := value.(type) {
 	case nil:
@@ -274,6 +278,36 @@ func setDSHPatchConfig(path, id, key string, value any) error {
 	default:
 		return fmt.Errorf("unsupported patch value %T", value)
 	}
+	var entry *yaml.Node
+	for _, it := range seq.Content {
+		if it.Kind == yaml.MappingNode && mapGet(it, "insert") == nil && dshConfigString(it, "id") == id {
+			entry = it
+		}
+	}
+	if entry == nil {
+		entry = &yaml.Node{Kind: yaml.MappingNode}
+		mapSet(entry, "id", &yaml.Node{Kind: yaml.ScalarNode, Value: id})
+		seq.Content = append(seq.Content, entry)
+	}
+	cfg := mapGet(entry, "config")
+	if cfg == nil || cfg.Kind != yaml.MappingNode {
+		cfg = &yaml.Node{Kind: yaml.MappingNode}
+		mapSet(entry, "config", cfg)
+	}
+	if val != nil {
+		mapSet(cfg, key, val)
+		return nil
+	}
+	for i := 0; i+1 < len(cfg.Content); i += 2 {
+		if cfg.Content[i].Value == key {
+			cfg.Content = append(cfg.Content[:i], cfg.Content[i+2:]...)
+			break
+		}
+	}
+	return nil
+}
+
+func editDSHPatch(path string, mode os.FileMode, edit func(*yaml.Node) error) error {
 	var doc yaml.Node
 	b, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -292,38 +326,13 @@ func setDSHPatchConfig(path, id, key string, value any) error {
 		return errors.New(path + ": not a patch list")
 	}
 	seq.Style = 0
-	var entry *yaml.Node
-	for _, it := range seq.Content {
-		if it.Kind == yaml.MappingNode && mapGet(it, "insert") == nil {
-			if v := mapGet(it, "id"); v != nil && v.Value == id {
-				entry = it
-			}
-		}
-	}
-	if entry == nil {
-		entry = &yaml.Node{Kind: yaml.MappingNode}
-		mapSet(entry, "id", &yaml.Node{Kind: yaml.ScalarNode, Value: id})
-		seq.Content = append(seq.Content, entry)
-	}
-	cfg := mapGet(entry, "config")
-	if cfg == nil || cfg.Kind != yaml.MappingNode {
-		cfg = &yaml.Node{Kind: yaml.MappingNode}
-		mapSet(entry, "config", cfg)
-	}
-	if val == nil {
-		for i := 0; i+1 < len(cfg.Content); i += 2 {
-			if cfg.Content[i].Value == key {
-				cfg.Content = append(cfg.Content[:i], cfg.Content[i+2:]...)
-				break
-			}
-		}
-	} else {
-		mapSet(cfg, key, val)
+	if err := edit(seq); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return writeYAML(path, &doc, 0o644)
+	return writeYAML(path, &doc, mode)
 }
 
 func mapGet(m *yaml.Node, key string) *yaml.Node {
@@ -697,6 +706,10 @@ func (m *ManagementServer) handleSetupDSHConfigure(w http.ResponseWriter, r *htt
 }
 
 func (m *ManagementServer) handleSetupDSHAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		mgmtJSON(w, http.StatusOK, dshModelSources(""))
+		return
+	}
 	if r.Method != http.MethodPost {
 		mgmtError(w, http.StatusMethodNotAllowed, "POST required")
 		return

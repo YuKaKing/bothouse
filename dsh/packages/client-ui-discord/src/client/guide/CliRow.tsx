@@ -3,11 +3,11 @@
  * 1255–1508): 安装 with progress, failure + copy command + 重试, 「让我的 AI 装」 prompt, 一键登录, 连接,
  * and the DSH CLI's 接 API form. The row's open forms and messages live in useGuide so both places agree.
  */
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { NS } from '../locales.ts'
 import type { ChannelMember } from '../channel-source.ts'
-import type { GuideData } from './cli-source.ts'
+import type { DshApiInput, DshSettings, DshSources, GuideData } from './cli-source.ts'
 import { cliIcon, type CliCard } from './guide-model.ts'
 import { useCollabUrl } from '../collab-url.ts'
 import css from './Guide.module.css'
@@ -37,7 +37,7 @@ export interface RowHandlers {
   login(cli: string): void
   connect(cli: string): void
   toggleApi(cli: string): void
-  saveApi(cli: string, mode: 'official' | 'relay', apiKey: string, baseUrl: string): Promise<string | undefined>
+  readonly dshSettings?: DshSettings | undefined
   openMember(member: ChannelMember): void
 }
 
@@ -141,36 +141,50 @@ export function CliRow({ card, data, ui, on, t }: CliRowProps) {
           </div>
         </div>
       )}
-      {ui.apiOpen === true && card.kind === 'login' && card.cli === 'dsh' && <DshApiForm cli={card.cli} on={on} t={t} />}
+      {ui.apiOpen === true && card.kind === 'login' && card.cli === 'dsh' && on.dshSettings && <DshApiForm settings={on.dshSettings} onClose={() => on.toggleApi(card.cli)} t={t} />}
     </li>
   )
 }
 
 /** The DSH CLI's 接 API form (old page 1347–1385): official DeepSeek key, or a relay's address + key. */
-function DshApiForm({ cli, on, t }: { readonly cli: string; readonly on: RowHandlers; readonly t: T }) {
-  const [mode, setMode] = useState<'official' | 'relay'>('official')
+export function DshApiForm({ settings, onClose, t }: { readonly settings: DshSettings; readonly onClose: () => void; readonly t: T }) {
+  const [mode, setMode] = useState<DshApiInput['mode']>('official')
+  const [sources, setSources] = useState<DshSources>()
+  const [choice, setChoice] = useState(0)
   const [baseUrl, setBaseUrl] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>()
+  useEffect(() => {
+    let active = true
+    settings.listDshSources().then(data => {
+      if (!active) return
+      setSources(data)
+      const index = data.routes.findIndex(r => r.provider === data.selected.provider && r.model === data.selected.model)
+      if (index >= 0) { setChoice(index); setMode('existing') }
+      else if (data.relay) setMode('relay')
+    }).catch(reason => { if (active) setError(String(reason)) })
+    return () => { active = false }
+  }, [settings])
   const submit = (event: FormEvent): void => {
     event.preventDefault()
     if (mode === 'relay' && baseUrl.trim() === '') { setError(t('guideDshNeedBase')); return }
-    if (apiKey.trim() === '') { setError(t('guideDshNeedKey')); return }
+    if (mode !== 'existing' && apiKey.trim() === '') { setError(t('guideDshNeedKey')); return }
     setBusy(true)
     setError(undefined)
-    void on.saveApi(cli, mode, apiKey.trim(), baseUrl.trim()).then((failed) => {
-      setBusy(false)
-      if (failed !== undefined) setError(t('guideDshSaveFailed', { message: failed }))
-    })
+    const input: DshApiInput = mode === 'existing' ? { mode, ...sources!.routes[choice]! } : { mode, apiKey: apiKey.trim(), ...(mode === 'relay' ? { baseUrl: baseUrl.trim() } : {}) }
+    void settings.saveDshApi(input).then(onClose).catch(reason => {
+      setError(t('guideDshSaveFailed', { message: String(reason) }))
+    }).finally(() => setBusy(false))
   }
   return (
     <form className={css.apiForm} onSubmit={submit}>
+      <p>{t('dshSourceScope')}</p>
       <div className={css.modes} role="radiogroup">
-        {(['official', 'relay'] as const).map(m => (
+        {(['existing', 'official', 'relay'] as const).filter(m => m !== 'existing' || sources?.routes.length).map(m => (
           <label key={m} className={css.mode}>
-            <input type="radio" name={`dsh-api-${cli}`} checked={mode === m} onChange={() => { setMode(m); setError(undefined) }} />
-            {m === 'official' ? t('guideDshOfficial') : t('guideDshRelay')}
+            <input type="radio" name="dsh-source" checked={mode === m} onChange={() => { setMode(m); setError(undefined) }} />
+            {m === 'existing' ? t('dshSourceExisting') : m === 'official' ? t('guideDshOfficial') : t('guideDshRelay')}
           </label>
         ))}
       </div>
@@ -181,13 +195,17 @@ function DshApiForm({ cli, on, t }: { readonly cli: string; readonly on: RowHand
           <span className={css.rowDesc}>{t('guideDshBaseHint')}</span>
         </label>
       )}
-      <label className={css.field}>
+      {mode === 'existing' ? <label className={css.field}>{t('memberModel')}
+        <select value={choice} onChange={event => setChoice(Number(event.target.value))}>
+          {sources?.routes.map((r,i) => <option key={i} value={i}>{r.provider} / {r.model}</option>)}
+        </select>
+      </label> : <label className={css.field}>
         <span>{t('guideDshKey')}</span>
         <input type="password" autoComplete="off" value={apiKey} placeholder="sk-…" onChange={event => { setApiKey(event.target.value) }} />
-      </label>
+      </label>}
       {error !== undefined && <div className={css.fail} role="alert">{error}</div>}
       <div className={css.formActions}>
-        <button type="button" className={css.secondary} onClick={() => { on.toggleApi(cli) }}>{t('guideCancel')}</button>
+        <button type="button" className={css.secondary} onClick={onClose}>{t('guideCancel')}</button>
         <button type="submit" className={css.primary} disabled={busy}>{busy ? t('guideSaving') : t('guideSave')}</button>
       </div>
     </form>

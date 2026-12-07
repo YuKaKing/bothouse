@@ -26,6 +26,7 @@ import { addressCommand, answerFailed, commandAnswers, commandLine, matchCommand
 import { activeMention, applyMention, insertMention, rankMembers } from './mention-complete.ts'
 import { HighlightedMarkdown, renderQuoteMentions, splitMentions } from './mention-highlight.tsx'
 import { MemberDialog } from './MemberDialog.tsx'
+import { DshApiForm } from './guide/CliRow.tsx'
 import { ChannelSettingsDialog, type SettingsTab } from './ChannelSettingsDialog.tsx'
 import { MemberQuota, QuotaDialog, showsQuota } from './panels/MemberQuota.tsx'
 import { StatusBar } from './panels/StatusBar.tsx'
@@ -957,7 +958,7 @@ export function ChannelsPage({ useChannels, selectRoom, send, uploadAttachment, 
   const pendingCaret = useRef<number | undefined>(undefined)
   // Member dialog: undefined closed, null adding, a member editing.
   const [dialog, setDialog] = useState<ChannelMember | null | undefined>(undefined)
-  const [modelsOpen, setModelsOpen] = useState(false)
+  const [modelsOpen, setModelsOpen] = useState<false | 'dsh' | 'hint'>(false)
   const [drawer, setDrawer] = useState<'rooms' | 'members' | undefined>(undefined)
   const roomsRef = useRef<HTMLElement>(null)
   const membersRef = useRef<HTMLElement>(null)
@@ -2013,7 +2014,7 @@ export function ChannelsPage({ useChannels, selectRoom, send, uploadAttachment, 
                   member={byId.get(m.author)}
                   members={visibleMembers}
                   t={t}
-                  onConfigure={() => { if (!openModelSettings()) setModelsOpen(true) }}
+                  onConfigure={() => { if (!openModelSettings()) setModelsOpen(state.standalone ? 'dsh' : 'hint') }}
                   menuOpen={avatarMenu === m.id}
                   cardView={cardView}
                   onCardView={chooseCardView}
@@ -2301,7 +2302,7 @@ export function ChannelsPage({ useChannels, selectRoom, send, uploadAttachment, 
                     if (selectedMate.member.kind === 'dsh' && selectedMate.member.editable === true) {
                       setDialog(selectedMate.member)
                     } else if (!openModelSettings()) {
-                      setModelsOpen(true)
+                      setModelsOpen('hint')
                     }
                   }}
                 >
@@ -2351,7 +2352,9 @@ export function ChannelsPage({ useChannels, selectRoom, send, uploadAttachment, 
           <button type="button" className={css.secondaryButton} onClick={() => { setModelsOpen(false) }}>{t('close')}</button>
           {/* Slot names are global: `settings.section` belongs to the settings shell, and a second
               declaration throws at boot and unmounts the whole shell. Point to Settings → Models instead. */}
-          <p>{t('configureModelHint')}</p>
+          {modelsOpen === 'dsh' && !state.guest && guide
+            ? <DshApiForm settings={guide} t={t} onClose={() => setModelsOpen(false)} />
+            : <p>{t('configureModelHint')}</p>}
         </section>
       </div>}
       {dialog !== undefined && (
@@ -2359,6 +2362,7 @@ export function ChannelsPage({ useChannels, selectRoom, send, uploadAttachment, 
           member={dialog ?? undefined}
           listModels={listModels}
           listClis={listClis}
+          dshSettings={!state.guest && (dialog?.cli === 'dsh' || state.standalone) ? guide : undefined}
           listPersonas={listPersonas}
           members={state.members}
           memberQuota={dialog !== null && !state.guest && showsQuota(dialog, state.guest) ? memberQuota : undefined}
